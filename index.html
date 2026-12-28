@@ -1476,6 +1476,37 @@
     const adminDashboard = document.getElementById("adminDashboard");
     const searchInput = document.getElementById("searchInput");
 
+    let sheetMembersCache = null;
+
+    async function syncFromSheet(silent) {
+      if (!GOOGLE_SCRIPT_URL.trim()) {
+        renderAdmin();
+        return;
+      }
+      if (!silent) showToast("جارٍ جلب الطلبات من Google Sheets...");
+      try {
+        const url = `${GOOGLE_SCRIPT_URL.trim()}?pin=${encodeURIComponent(ADMIN_PIN)}`;
+        const res = await fetch(url, { method: "GET" });
+        const data = await res.json();
+        if (data && data.ok && Array.isArray(data.members)) {
+          sheetMembersCache = data.members.map((m, idx) => ({
+            id: m.id || (Date.now() + idx),
+            fullName: String(m.fullName || ""),
+            phone: String(m.phone || "").replace(/^'/, ""),
+            lat: Number(m.lat) || 0,
+            lng: Number(m.lng) || 0,
+            createdAt: String(m.createdAt || ""),
+            dateOnly: String(m.createdAt || "").slice(0, 10),
+          }));
+          renderAdmin();
+          if (!silent) showToast("تم التحديث من Google Sheets ✓");
+          return;
+        }
+      } catch (err) {}
+      renderAdmin();
+      if (!silent) showToast("تم عرض البيانات المحلية (تأكد من تحديث كود Apps Script)");
+    }
+
     pinForm.addEventListener("submit", (e) => {
       e.preventDefault();
       if (pinInput.value === ADMIN_PIN) {
@@ -1485,7 +1516,7 @@
         pinCard.style.display = "none";
         adminDashboard.style.display = "block";
         renderAdmin();
-        showToast("مرحباً بك في لوحة الأدمن");
+        syncFromSheet(false);
       } else {
         showStatus(pinError, "err", "الرمز السري غير صحيح، حاول مجدداً.");
         pinCard.classList.remove("shake");
@@ -1502,14 +1533,13 @@
     });
 
     document.getElementById("refreshAdminBtn").addEventListener("click", () => {
-      renderAdmin();
-      showToast("تم تحديث القائمة");
+      syncFromSheet(false);
     });
 
     searchInput.addEventListener("input", renderAdmin);
 
     function renderAdmin() {
-      const list = loadMembers();
+      const list = sheetMembersCache !== null ? sheetMembersCache : loadMembers();
       const q = searchInput.value.trim().toLowerCase();
       const filtered = q
         ? list.filter((m) => m.fullName.toLowerCase().includes(q) || m.phone.toLowerCase().includes(q))
@@ -1605,7 +1635,8 @@
     });
     document.getElementById("confirmDelBtn").addEventListener("click", () => {
       if (pendingDeleteId !== null) {
-        const next = loadMembers().filter((m) => m.id !== pendingDeleteId);
+        const next = (sheetMembersCache !== null ? sheetMembersCache : loadMembers()).filter((m) => m.id !== pendingDeleteId);
+        if (sheetMembersCache !== null) sheetMembersCache = next;
         saveMembers(next);
         pendingDeleteId = null;
         confirmModal.classList.remove("open");
